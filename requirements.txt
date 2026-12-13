@@ -1,0 +1,7 @@
+pandas
+openpyxl
+qrcode
+pillow
+python-dotenv
+vkbottle
+aiohttp
