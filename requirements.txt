@@ -3,5 +3,5 @@ openpyxl
 qrcode
 pillow
 python-dotenv
-vkbottle
-aiohttp
+vk_api
+requests
