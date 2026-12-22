@@ -43,12 +43,13 @@ def upload_to_mail_cloud(file_path: str) -> str:
     remote_name = f"labels_{timestamp}.pdf"
     remote_path = f"/озон/коды/{remote_name}"
 
-    logger.info(f"Загружаю в Облако Mail.ru: /озон/коды/{remote_name}")
+    logger.info(f"Загружаю в Облако Mail.ru: {remote_path}")
 
-    # Создаём папку, если её нет
+    # Создаём папки, если их нет
     requests.request("MKCOL", f"{webdav_url}/озон", auth=auth, timeout=10)
     requests.request("MKCOL", f"{webdav_url}/озон/коды", auth=auth, timeout=10)
 
+    # Загружаем файл
     with open(file_path, "rb") as f:
         resp = requests.put(
             f"{webdav_url}{remote_path}",
