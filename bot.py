@@ -26,60 +26,66 @@ longpoll = VkBotLongPoll(vk_session, GROUP_ID)
 
 
 def upload_to_temp_host(file_path: str) -> str:
-    """Загружает файл на временный хостинг. Пробует несколько сервисов."""
+    """Загружает файл на временный хостинг (доступный из РФ)."""
     import requests
 
-    # 1. 0x0.st — простой и надёжный
+    # FEX.net — доступен из РФ, хранение ~7 дней
     try:
-        logger.info("Пробую 0x0.st...")
-        with open(file_path, "rb") as f:
-            resp = requests.post(
-                "https://0x0.st",
-                files={"file": ("labels.pdf", f, "application/pdf")},
-                timeout=60
-            )
-        if resp.status_code == 200 and resp.text.strip().startswith("http"):
-            return resp.text.strip()
-        logger.warning(f"0x0.st: статус {resp.status_code}")
-    except Exception as e:
-        logger.warning(f"0x0.st не сработал: {e}")
+        logger.info("Пробую FEX.net...")
+        # Получаем анонимный токен
+        token_resp = requests.get(
+            "https://api.fex.net/api/v1/anonymous/upload-token",
+            timeout=30
+        )
+        token_resp.raise_for_status()
+        token = token_resp.json().get("token")
+        if not token:
+            raise Exception("Не получен токен")
 
-    # 2. tmpfiles.org
-    try:
-        logger.info("Пробую tmpfiles.org...")
-        with open(file_path, "rb") as f:
-            resp = requests.post(
-                "https://tmpfiles.org/api/v1/upload",
-                files={"file": ("labels.pdf", f, "application/pdf")},
-                timeout=60
-            )
-        if resp.status_code == 200:
-            data = resp.json()
-            if data.get("status") == "success":
-                url = data["data"]["url"]
-                return url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
-        logger.warning(f"tmpfiles.org: статус {resp.status_code}")
-    except Exception as e:
-        logger.warning(f"tmpfiles.org не сработал: {e}")
+        file_size = os.path.getsize(file_path)
+        file_name = "labels.pdf"
 
-    # 3. Litterbox (запасной)
-    try:
-        logger.info("Пробую Litterbox...")
-        with open(file_path, "rb") as f:
-            resp = requests.post(
-                "https://litterbox.catbox.moe/resources/internals/api.php",
-                data={"reqtype": "fileupload", "time": "1h"},
-                files={"fileToUpload": ("labels.pdf", f, "application/pdf")},
-                headers={"User-Agent": "Mozilla/5.0"},
-                timeout=60
-            )
-        if resp.status_code == 200 and resp.text.strip().startswith("http"):
-            return resp.text.strip()
-        logger.warning(f"Litterbox: статус {resp.status_code}")
-    except Exception as e:
-        logger.warning(f"Litterbox не сработал: {e}")
+        # Инициализируем загрузку
+        init_resp = requests.post(
+            "https://api.fex.net/api/v1/anonymous/file",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "directory_id": None,
+                "size": file_size,
+                "name": file_name
+            },
+            timeout=30
+        )
+        init_resp.raise_for_status()
+        init_data = init_resp.json()
+        upload_url = init_data.get("location")
+        file_key = init_data.get("anon_upload_link")
+        if not upload_url or not file_key:
+            raise Exception("Не получены данные для загрузки")
 
-    raise Exception("Не удалось загрузить файл ни на один хостинг")
+        # Загружаем файл
+        with open(file_path, "rb") as f:
+            upload_resp = requests.patch(
+                upload_url,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "fsp-version": "1.0.0",
+                    "fsp-offset": "0",
+                    "fsp-size": str(file_size)
+                },
+                data=f,
+                timeout=120
+            )
+        upload_resp.raise_for_status()
+
+        link = f"https://fex.net/s/{file_key}"
+        logger.info(f"FEX.net успешно: {link}")
+        return link
+
+    except Exception as e:
+        logger.warning(f"FEX.net не сработал: {e}")
+
+    raise Exception("Не удалось загрузить файл на FEX.net")
 
 
 def process_excel(doc_url: str, peer_id: int):
