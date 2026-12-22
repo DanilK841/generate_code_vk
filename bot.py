@@ -25,67 +25,43 @@ vk = vk_session.get_api()
 longpoll = VkBotLongPoll(vk_session, GROUP_ID)
 
 
-def upload_to_temp_host(file_path: str) -> str:
-    """Загружает файл на временный хостинг (доступный из РФ)."""
+MAIL_LOGIN = os.getenv("MAIL_LOGIN")  # email@mail.ru
+MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")  # пароль приложения
+
+def upload_to_mail_cloud(file_path: str) -> str:
+    """Загружает файл в Облако Mail.ru через WebDAV."""
     import requests
+    from datetime import datetime
 
-    # FEX.net — доступен из РФ, хранение ~7 дней
-    try:
-        logger.info("Пробую FEX.net...")
-        # Получаем анонимный токен
-        token_resp = requests.get(
-            "https://api.fex.net/api/v1/anonymous/upload-token",
-            timeout=30
+    if not MAIL_LOGIN or not MAIL_PASSWORD:
+        raise Exception("MAIL_LOGIN и MAIL_PASSWORD не заданы в .env")
+
+    webdav_url = "https://webdav.cloud.mail.ru"
+    auth = (MAIL_LOGIN, MAIL_PASSWORD)
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    remote_name = f"labels_{timestamp}.pdf"
+    remote_path = f"/озон/коды/{remote_name}"
+
+    logger.info(f"Загружаю в Облако Mail.ru: /озон/коды/{remote_name}")
+
+    # Создаём папку, если её нет
+    requests.request("MKCOL", f"{webdav_url}/озон", auth=auth, timeout=10)
+    requests.request("MKCOL", f"{webdav_url}/озон/коды", auth=auth, timeout=10)
+
+    with open(file_path, "rb") as f:
+        resp = requests.put(
+            f"{webdav_url}{remote_path}",
+            data=f,
+            auth=auth,
+            timeout=120
         )
-        token_resp.raise_for_status()
-        token = token_resp.json().get("token")
-        if not token:
-            raise Exception("Не получен токен")
+    if resp.status_code not in (200, 201, 204):
+        raise Exception(f"Ошибка загрузки: {resp.status_code} {resp.text[:200]}")
 
-        file_size = os.path.getsize(file_path)
-        file_name = "labels.pdf"
-
-        # Инициализируем загрузку
-        init_resp = requests.post(
-            "https://api.fex.net/api/v1/anonymous/file",
-            headers={"Authorization": f"Bearer {token}"},
-            json={
-                "directory_id": None,
-                "size": file_size,
-                "name": file_name
-            },
-            timeout=30
-        )
-        init_resp.raise_for_status()
-        init_data = init_resp.json()
-        upload_url = init_data.get("location")
-        file_key = init_data.get("anon_upload_link")
-        if not upload_url or not file_key:
-            raise Exception("Не получены данные для загрузки")
-
-        # Загружаем файл
-        with open(file_path, "rb") as f:
-            upload_resp = requests.patch(
-                upload_url,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "fsp-version": "1.0.0",
-                    "fsp-offset": "0",
-                    "fsp-size": str(file_size)
-                },
-                data=f,
-                timeout=120
-            )
-        upload_resp.raise_for_status()
-
-        link = f"https://fex.net/s/{file_key}"
-        logger.info(f"FEX.net успешно: {link}")
-        return link
-
-    except Exception as e:
-        logger.warning(f"FEX.net не сработал: {e}")
-
-    raise Exception("Не удалось загрузить файл на FEX.net")
+    link = f"https://cloud.mail.ru/home{remote_path}"
+    logger.info(f"Файл загружен: {link}")
+    return link
 
 
 def process_excel(doc_url: str, peer_id: int):
@@ -110,9 +86,9 @@ def process_excel(doc_url: str, peer_id: int):
         generate_pdf(xlsx_path, pdf_path)
         logger.info(f"PDF создан: {pdf_path}, размер: {os.path.getsize(pdf_path)} байт")
 
-        # Загружаем на временный хостинг (с запасными вариантами)
-        logger.info("Загружаю PDF на временный хостинг...")
-        link = upload_to_temp_host(pdf_path)
+        # Загружаем в Облако Mail.ru
+        logger.info("Загружаю PDF в Облако Mail.ru...")
+        link = upload_to_mail_cloud(pdf_path)
         logger.info(f"Ссылка: {link}")
 
         vk.messages.send(
