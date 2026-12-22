@@ -25,6 +25,63 @@ vk = vk_session.get_api()
 longpoll = VkBotLongPoll(vk_session, GROUP_ID)
 
 
+def upload_to_temp_host(file_path: str) -> str:
+    """Загружает файл на временный хостинг. Пробует несколько сервисов."""
+    import requests
+
+    # 1. 0x0.st — простой и надёжный
+    try:
+        logger.info("Пробую 0x0.st...")
+        with open(file_path, "rb") as f:
+            resp = requests.post(
+                "https://0x0.st",
+                files={"file": ("labels.pdf", f, "application/pdf")},
+                timeout=60
+            )
+        if resp.status_code == 200 and resp.text.strip().startswith("http"):
+            return resp.text.strip()
+        logger.warning(f"0x0.st: статус {resp.status_code}")
+    except Exception as e:
+        logger.warning(f"0x0.st не сработал: {e}")
+
+    # 2. tmpfiles.org
+    try:
+        logger.info("Пробую tmpfiles.org...")
+        with open(file_path, "rb") as f:
+            resp = requests.post(
+                "https://tmpfiles.org/api/v1/upload",
+                files={"file": ("labels.pdf", f, "application/pdf")},
+                timeout=60
+            )
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("status") == "success":
+                url = data["data"]["url"]
+                return url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
+        logger.warning(f"tmpfiles.org: статус {resp.status_code}")
+    except Exception as e:
+        logger.warning(f"tmpfiles.org не сработал: {e}")
+
+    # 3. Litterbox (запасной)
+    try:
+        logger.info("Пробую Litterbox...")
+        with open(file_path, "rb") as f:
+            resp = requests.post(
+                "https://litterbox.catbox.moe/resources/internals/api.php",
+                data={"reqtype": "fileupload", "time": "1h"},
+                files={"fileToUpload": ("labels.pdf", f, "application/pdf")},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=60
+            )
+        if resp.status_code == 200 and resp.text.strip().startswith("http"):
+            return resp.text.strip()
+        logger.warning(f"Litterbox: статус {resp.status_code}")
+    except Exception as e:
+        logger.warning(f"Litterbox не сработал: {e}")
+
+    raise Exception("Не удалось загрузить файл ни на один хостинг")
+
+
 def process_excel(doc_url: str, peer_id: int):
     """Скачивает Excel, генерирует PDF и отправляет ссылку."""
     xlsx_path = None
@@ -47,22 +104,9 @@ def process_excel(doc_url: str, peer_id: int):
         generate_pdf(xlsx_path, pdf_path)
         logger.info(f"PDF создан: {pdf_path}, размер: {os.path.getsize(pdf_path)} байт")
 
-        # Загружаем на Litterbox (Catbox) и получаем ссылку
-        logger.info("Загружаю PDF на Litterbox...")
-        import requests
-        with open(pdf_path, "rb") as f:
-            resp = requests.post(
-                "https://litterbox.catbox.moe/resources/internals/api.php",
-                data={"reqtype": "fileupload", "time": "1h"},
-                files={"fileToUpload": ("labels.pdf", f, "application/pdf")},
-                headers={"User-Agent": "Mozilla/5.0"},
-                timeout=60
-            )
-        logger.info(f"Ответ хостинга: статус={resp.status_code}, тело={resp.text[:500]}")
-        resp.raise_for_status()
-        link = resp.text.strip()
-        if not link.startswith("http"):
-            raise Exception(f"Ошибка загрузки: {link}")
+        # Загружаем на временный хостинг (с запасными вариантами)
+        logger.info("Загружаю PDF на временный хостинг...")
+        link = upload_to_temp_host(pdf_path)
         logger.info(f"Ссылка: {link}")
 
         vk.messages.send(
